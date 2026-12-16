@@ -1,42 +1,57 @@
-# Ultrasonic Distance Measurement using HC-SR04 (Verilog FSM)
+# HC-SR04 Ultrasonic Distance Controller on FPGA (Verilog FSM)
 
-## Description
-This project implements an **ultrasonic distance measurement system using the HC-SR04 sensor in simulation**.  
-The design is written in **Verilog HDL** and uses a **Finite State Machine (FSM)** to control the trigger signal, monitor the echo response, and calculate the distance of an object from the sensor.
+![HDL](https://img.shields.io/badge/HDL-Verilog-blue?style=flat-square)
+![Clock](https://img.shields.io/badge/clock-50%20MHz-informational?style=flat-square)
+![Sim](https://img.shields.io/badge/ModelSim-0%20errors-success?style=flat-square)
 
-The controller generates the required trigger pulse, measures the duration of the echo signal, and computes the distance in **millimeters**. It also indicates whether an obstacle is detected within a specific range.
+A hardware controller for the HC-SR04 ultrasonic sensor, built for the obstacle-sensing front end of a **Maze Solver Bot**.
+It triggers the sensor, times the echo with a 50 MHz counter and outputs distance in millimetres plus an obstacle flag, all without a CPU.
 
----
+## Results
 
-## Module Interface
+| | |
+|---|---|
+| **Verification** | ModelSim testbench compared `distance_out` with the expected distance over several measurements: **"No errors encountered"** |
+| **Timing resolution** | 20 ns per count, i.e. **3.4 µm** of distance per tick (rounded to 1 mm at the output) |
+| **Output** | 16-bit distance in mm, plus `op` (obstacle) when distance < 70 mm |
+| **Update rate** | ~80 measurements/s (12 ms recovery between pings, as the sensor datasheet requires) |
+| **Resources** | 1 FSM, 1 counter, 1 multiply-divide; no IP cores |
 
-| Signal | Type | Description |
-|------|------|-------------|
-| `clk_50M` | Input | 50 MHz clock signal |
-| `reset` | Input | Reset signal for the module |
-| `echo` | Input | Echo signal returned from the ultrasonic sensor |
-| `trig` | Output | Trigger signal sent to the ultrasonic sensor |
-| `obstacle` | Output | Indicates obstacle detection (HIGH when object < 70 mm) |
-| `distance_out` | Output | Measured distance in millimeters (8-bit output) |
+![Simulation: trig, echo, distance_out vs exp_distance_out](simulation.png)
 
----
+## How it works
 
-## Working Principle
+```
+ IDLE ──1 µs──► TRIG_ON ──10 µs──► ECHO_COUNT ──echo falls──► WAIT_12MS ──12 ms──► IDLE
+                (trig = 1)         (count while echo high)    (latch distance)
+```
 
-To operate the **HC-SR04 ultrasonic sensor**, the controller follows these timing steps:
+Distance from echo time, using 340 m/s and halving for the round trip:
 
-1. Start with an **initial delay of 1 µs** to allow the sensor to stabilize.
-2. Set the **TRIG signal HIGH for 10 µs** to transmit ultrasonic waves.
-3. After triggering, monitor the **ECHO signal**.
-4. When **ECHO becomes HIGH**, the sensor has detected the returning wave.
-5. Measure the duration of the **ECHO pulse**.
-6. When **ECHO goes LOW**, calculate the **distance in millimeters** based on the measured time.
-7. The **TRIG signal must remain LOW** while the echo pulse is being measured.
-8. Wait **12 ms before sending the next trigger pulse**.
+```
+distance_mm = counter × 20 ns × 340 m/s / 2 = counter × 34 / 10000
+```
 
-This timing sequence is implemented using a **Finite State Machine (FSM)** to ensure correct operation.
+## Interface (`t1b_ultrasonic`)
 
----
+| Signal | Dir | Width | Description |
+|---|---|---|---|
+| `clk_50M` | in | 1 | 50 MHz clock |
+| `reset` | in | 1 | Active-low reset |
+| `echo_rx` | in | 1 | Echo pin from the HC-SR04 |
+| `trig` | out | 1 | Trigger pin to the HC-SR04 (10 µs pulse) |
+| `op` | out | 1 | High when an object is closer than 70 mm |
+| `distance_out` | out | 16 | Distance in millimetres |
 
-## Simulation
-![Simulation Waveform](simulation.png)
+## Files
+
+| File | Description |
+|---|---|
+| `DistCalc.v` | Controller RTL |
+| `simulation.png` | ModelSim waveform + transcript |
+
+## Roadmap
+
+- [ ] Temperature-compensated speed of sound
+- [ ] Median filter over the last N readings to reject spurious echoes
+- [ ] Timeout for no-echo (out-of-range) cases
